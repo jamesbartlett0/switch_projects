@@ -1,0 +1,60 @@
+---
+- name: Campus Network Configuration Rollback
+  hosts: campus
+  gather_facts: no
+  serial: 1
+  vars:
+    ansible_command_timeout: 120
+    rollback_timestamp: "{{ checkpoint_name | default('latest') }}"
+    
+  tasks:
+    - name: Verify checkpoint exists
+      arubanetworks.aoscx.aoscx_command:
+        commands:
+          - show checkpoint
+      register: checkpoint_list
+      
+    - name: Display available checkpoints
+      debug:
+        msg: "Available checkpoints: {{ checkpoint_list.stdout[0] }}"
+        
+    - name: Confirm rollback target
+      pause:
+        prompt: "Rollback to checkpoint '{{ rollback_timestamp }}' on {{ inventory_hostname }}? (yes/no)"
+      register: rollback_confirm
+      when: not ansible_check_mode
+      
+    - name: Perform rollback
+      arubanetworks.aoscx.aoscx_checkpoint:
+        action: rollback
+        name: "{{ rollback_timestamp }}"
+      register: rollback_result
+      when: 
+        - rollback_confirm.user_input | default('no') == 'yes' or ansible_check_mode
+        - rollback_timestamp in checkpoint_list.stdout[0]
+        
+    - name: Verify rollback success
+      arubanetworks.aoscx.aoscx_command:
+        commands:
+          - show version
+          - show system
+      register: post_rollback_status
+      when: rollback_result is succeeded
+      
+    - name: Log rollback results
+      local_action:
+        module: copy
+        content: |
+          Host: {{ inventory_hostname }}
+          Rollback Target: {{ rollback_timestamp }}
+          Rollback Status: {{ 'SUCCESS' if rollback_result is succeeded else 'FAILED' }}
+          Error: {{ rollback_result.msg | default('None') }}
+          Timestamp: {{ ansible_date_time.iso8601 }}
+          Post-Rollback Status: {{ 'OPERATIONAL' if post_rollback_status is succeeded else 'CHECK REQUIRED' }}
+        dest: "./logs/rollback_{{ ansible_date_time.epoch }}/rollback_{{ inventory_hostname }}.log"
+        
+    - name: Display rollback summary
+      debug:
+        msg:
+          - "Rollback {{ 'completed successfully' if rollback_result is succeeded else 'failed' }}"
+          - "Check logs for details: ./logs/rollback_{{ ansible_date_time.epoch }}/"

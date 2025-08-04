@@ -1,0 +1,183 @@
+---
+- name: Aruba CX Security Hardening - Based on 10.13 Guide
+  hosts: campus
+  gather_facts: no
+  serial: "30%"
+  vars:
+    ansible_command_timeout: 60
+    
+  tasks:
+    - name: Configure global security settings
+      arubanetworks.aoscx.aoscx_config:
+        lines:
+          - "password minimum-length 8"
+          - "password complexity enable"
+          - "password aging 90"
+          - "password history 5"
+
+    - name: Configure session timeout (Hardening)
+      arubanetworks.aoscx.aoscx_config:
+        lines:
+          - "console idle-timeout 300"
+          - "telnet idle-timeout 300"
+
+    - name: Disable unnecessary protocols (Hardening)
+      arubanetworks.aoscx.aoscx_config:
+        lines:
+          - "no ip bootp server"
+          - "no tftp server"
+          - "no telnet server"
+          - "no finger server"
+          - "no ip http server"
+
+    - name: Configure SSH security (Hardening)
+      arubanetworks.aoscx.aoscx_config:
+        lines:
+          - "ssh server vrf mgmt"
+          - "ssh server max-auth-tries 3"
+          - "ssh server timeout 300"
+          - "ssh server cipher aes128-ctr,aes192-ctr,aes256-ctr"
+          - "ssh server kex diffie-hellman-group14-sha256"
+          - "ssh server mac hmac-sha2-256,hmac-sha2-512"
+
+    - name: Configure HTTPS security (Hardening)
+      arubanetworks.aoscx.aoscx_config:
+        lines:
+          - "web-management ssl"
+          - "web-management ssl-version tls1.2"
+          - "web-management ssl-cipher strong"
+
+    - name: Configure SNMP security (Hardening)
+      arubanetworks.aoscx.aoscx_config:
+        lines:
+          - "snmp-server community {{ snmp_community }} ro"
+          - "no snmp-server community public"
+          - "no snmp-server community private"
+          - "snmp-server contact network-team@company.com"
+
+    - name: Configure syslog security (Hardening)
+      arubanetworks.aoscx.aoscx_config:
+        lines:
+          - "logging {{ syslog_server }}"
+          - "logging facility local0"
+          - "logging severity info"
+          - "logging audit all"
+
+    - name: Configure NTP authentication (Hardening)
+      arubanetworks.aoscx.aoscx_config:
+        lines:
+          - "ntp server {{ item }} key 1"
+          - "ntp authenticate"
+          - "ntp authentication-key 1 md5 {{ vault_ntp_key }}"
+          - "ntp trusted-key 1"
+      loop: "{{ ntp_servers }}"
+
+    - name: Configure access control lists (Hardening)
+      arubanetworks.aoscx.aoscx_config:
+        lines:
+          - "access-list ip MGMT-ACL"
+          - "  10 permit tcp 192.168.10.0/24 any eq ssh"
+          - "  10 permit tcp 192.168.10.0/24 any eq https"
+          - "  10 permit udp 192.168.10.0/24 any eq snmp"
+          - "  999 deny any any"
+
+    - name: Apply management ACL to management interface
+      arubanetworks.aoscx.aoscx_config:
+        lines:
+          - "interface mgmt"
+          - "  access-group ip MGMT-ACL in"
+
+    - name: Configure DHCP snooping (Security)
+      arubanetworks.aoscx.aoscx_config:
+        lines:
+          - "dhcp-snooping"
+          - "dhcp-snooping vlan {{ item.id }}"
+      loop: "{{ vlans }}"
+      when: item.id != management_vlan
+
+    - name: Configure Dynamic ARP Inspection (Security)
+      arubanetworks.aoscx.aoscx_config:
+        lines:
+          - "arp-inspection vlan {{ item.id }}"
+      loop: "{{ vlans }}"
+      when: item.id != management_vlan
+
+    - name: Configure IP Source Guard (Security)
+      arubanetworks.aoscx.aoscx_config:
+        lines:
+          - "interface 1/1/{{ item }}"
+          - "  ip verify source dhcp-snooping"
+      loop: "{{ range(1, 49) | list }}"
+      when: "'edge' in inventory_hostname"
+
+    - name: Configure 802.1X authentication (Security)
+      arubanetworks.aoscx.aoscx_config:
+        lines:
+          - "aaa authentication port-access eap-radius"
+          - "interface 1/1/{{ item }}"
+          - "  aaa authentication port-access auth-method eap-radius"
+          - "  aaa authentication port-access controlled-direction in"
+      loop: "{{ range(1, 37) | list }}"
+      when: "'edge' in inventory_hostname"
+
+    - name: Configure port security (Hardening)
+      arubanetworks.aoscx.aoscx_config:
+        lines:
+          - "interface 1/1/{{ item }}"
+          - "  port-security"
+          - "  port-security maximum 2"
+          - "  port-security violation shutdown"
+      loop: "{{ range(1, 49) | list }}"
+      when: "'edge' in inventory_hostname"
+
+    - name: Configure BPDU guard on access ports (Security)
+      arubanetworks.aoscx.aoscx_config:
+        lines:
+          - "interface 1/1/{{ item }}"
+          - "  spanning-tree bpdu-guard"
+          - "  spanning-tree port-fast"
+      loop: "{{ range(1, 49) | list }}"
+      when: "'edge' in inventory_hostname"
+
+    - name: Configure loop protection (Security)
+      arubanetworks.aoscx.aoscx_config:
+        lines:
+          - "loop-protection global"
+          - "interface 1/1/{{ item }}"
+          - "  loop-protection"
+      loop: "{{ range(1, 49) | list }}"
+      when: "'edge' in inventory_hostname"
+
+    - name: Configure LLDP security (Hardening)
+      arubanetworks.aoscx.aoscx_config:
+        lines:
+          - "lldp enable"
+          - "lldp management-address {{ ansible_host }}"
+          - "lldp timer 30"
+          - "lldp holdtime 120"
+
+    - name: Configure MAC address aging (Security)
+      arubanetworks.aoscx.aoscx_config:
+        lines:
+          - "mac-address-table aging-time 300"
+
+    - name: Configure control plane protection (Hardening)
+      arubanetworks.aoscx.aoscx_config:
+        lines:
+          - "copp-policy default"
+
+    - name: Disable CDP (Security)
+      arubanetworks.aoscx.aoscx_config:
+        lines:
+          - "no cdp enable"
+
+    - name: Configure secure management protocols only
+      arubanetworks.aoscx.aoscx_config:
+        lines:
+          - "management security"
+          - "  protocol ssh"
+          - "  protocol https"
+
+    - name: Save configuration
+      arubanetworks.aoscx.aoscx_config:
+        save_when: always

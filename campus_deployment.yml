@@ -1,0 +1,210 @@
+---
+- name: Aruba Campus Network Deployment with VSX and Hardening
+  hosts: localhost
+  gather_facts: no
+  vars:
+    deployment_timestamp: "{{ ansible_date_time.epoch }}"
+    
+  tasks:
+    - name: Display deployment information
+      debug:
+        msg:
+          - "Starting Aruba Campus Network Deployment"
+          - "Timestamp: {{ ansible_date_time.iso8601 }}"
+          - "Target devices: {{ groups['campus'] | length }} switches"
+          - "VSX Cores: {{ groups['vsx_cores'] | length }}"
+          - "Edge Switches: {{ groups['edge_switches'] | length }}"
+
+    - name: Verify Ansible vault is available
+      shell: ansible-vault --version
+      register: vault_check
+      failed_when: vault_check.rc != 0
+
+    - name: Create deployment log directory
+      file:
+        path: "./logs/{{ deployment_timestamp }}"
+        state: directory
+        mode: '0755'
+
+- name: Create configuration checkpoints
+  hosts: campus
+  gather_facts: no
+  serial: 1
+  vars:
+    ansible_command_timeout: 60
+    
+  tasks:
+    - name: Create pre-deployment checkpoint
+      arubanetworks.aoscx.aoscx_checkpoint:
+        action: create
+        name: "pre_deployment_{{ hostvars['localhost']['deployment_timestamp'] }}"
+      register: checkpoint_result
+      
+    - name: Log checkpoint creation
+      local_action:
+        module: copy
+        content: |
+          Host: {{ inventory_hostname }}
+          Checkpoint: pre_deployment_{{ hostvars['localhost']['deployment_timestamp'] }}
+          Status: {{ 'SUCCESS' if checkpoint_result is succeeded else 'FAILED' }}
+          Timestamp: {{ ansible_date_time.iso8601 }}
+        dest: "./logs/{{ hostvars['localhost']['deployment_timestamp'] }}/checkpoint_{{ inventory_hostname }}.log"
+
+- name: Pre-deployment connectivity check
+  hosts: campus
+  gather_facts: no
+  serial: 1
+  vars:
+    ansible_command_timeout: 30
+    
+  tasks:
+    - name: Test connectivity to switches
+      arubanetworks.aoscx.aoscx_command:
+        commands:
+          - show version
+      register: connectivity_test
+      ignore_errors: yes
+
+    - name: Log connectivity results
+      local_action:
+        module: copy
+        content: |
+          Host: {{ inventory_hostname }}
+          Status: {{ 'REACHABLE' if connectivity_test is succeeded else 'UNREACHABLE' }}
+          Error: {{ connectivity_test.msg | default('None') }}
+          Timestamp: {{ ansible_date_time.iso8601 }}
+        dest: "./logs/{{ hostvars['localhost']['deployment_timestamp'] }}/connectivity_{{ inventory_hostname }}.log"
+
+    - name: Fail deployment if switch unreachable
+      fail:
+        msg: "Cannot reach switch {{ inventory_hostname }}. Deployment aborted."
+      when: connectivity_test is failed
+
+- name: Validate VSX Core Configuration
+  hosts: vsx_cores
+  gather_facts: no
+  serial: 1
+  vars:
+    ansible_command_timeout: 60
+    
+  tasks:
+    - name: Test VSX core configuration syntax
+      arubanetworks.aoscx.aoscx_config:
+        lines:
+          - "vsx"
+          - "  inter-switch-link lag 256"
+          - "  role {{ vsx_role }}"
+        check_mode: yes
+      register: vsx_syntax_check
+      
+    - name: Validate configuration syntax passed
+      assert:
+        that: vsx_syntax_check is succeeded
+        fail_msg: "VSX configuration syntax validation failed"
+
+- name: Deploy VSX Core Configuration
+  import_playbook: vsx_core_playbook.yml
+  vars:
+    ansible_command_timeout: 120
+
+- name: Deploy Edge Switch Configuration  
+  import_playbook: edge_switch_playbook.yml
+  vars:
+    ansible_command_timeout: 120
+
+- name: Apply Security Hardening
+  import_playbook: hardening_playbook.yml
+  vars:
+    ansible_command_timeout: 120
+
+- name: Post-deployment validation
+  hosts: campus
+  gather_facts: no
+  serial: 1
+  vars:
+    ansible_command_timeout: 60
+    
+  tasks:
+    - name: Verify switch is operational
+      arubanetworks.aoscx.aoscx_command:
+        commands:
+          - show version
+          - show system
+          - show interface brief
+      register: switch_status
+
+    - name: Verify VSX status (cores only)
+      arubanetworks.aoscx.aoscx_command:
+        commands:
+          - show vsx status
+          - show vsx brief
+      register: vsx_status
+      when: inventory_hostname in groups['vsx_cores']
+
+    - name: Verify spanning tree status
+      arubanetworks.aoscx.aoscx_command:
+        commands:
+          - show spanning-tree
+      register: stp_status
+
+    - name: Verify VLAN configuration
+      arubanetworks.aoscx.aoscx_command:
+        commands:
+          - show vlan
+      register: vlan_status
+
+    - name: Generate validation report
+      local_action:
+        module: template
+        src: validation_report.j2
+        dest: "./logs/{{ hostvars['localhost']['deployment_timestamp'] }}/validation_{{ inventory_hostname }}.log"
+      vars:
+        switch_info: "{{ switch_status }}"
+        vsx_info: "{{ vsx_status | default('N/A') }}"
+        stp_info: "{{ stp_status }}"
+        vlan_info: "{{ vlan_status }}"
+
+- name: Deployment summary
+  hosts: localhost
+  gather_facts: no
+  
+  tasks:
+    - name: Create deployment summary
+      copy:
+        content: |
+          Aruba Campus Network Deployment Summary
+          =====================================
+          
+          Deployment Timestamp: {{ ansible_date_time.iso8601 }}
+          Total Switches Configured: {{ groups['campus'] | length }}
+          
+          VSX Core Switches: {{ groups['vsx_cores'] | length }}
+          {% for host in groups['vsx_cores'] %}
+          - {{ host }} ({{ hostvars[host]['ansible_host'] }})
+          {% endfor %}
+          
+          Edge Switches: {{ groups['edge_switches'] | length }}
+          {% for host in groups['edge_switches'] %}
+          - {{ host }} ({{ hostvars[host]['ansible_host'] }})
+          {% endfor %}
+          
+          Configuration Applied:
+          - VSX stack configuration
+          - VLAN and routing setup
+          - Security hardening per 10.13 guide
+          - AAA authentication
+          - Network access control
+          - Monitoring and logging
+          
+          Validation logs available in: ./logs/{{ deployment_timestamp }}/
+          
+          Deployment Status: COMPLETED
+        dest: "./logs/{{ deployment_timestamp }}/deployment_summary.txt"
+        mode: '0644'
+
+    - name: Display completion message
+      debug:
+        msg:
+          - "Campus network deployment completed successfully!"
+          - "Check ./logs/{{ deployment_timestamp }}/ for detailed logs"
+          - "All switches configured with hardening per Aruba 10.13 guide"

@@ -1,0 +1,177 @@
+---
+- name: Configure Aruba CX Edge Switches with Hardening
+  hosts: edge_switches
+  gather_facts: no
+  vars:
+    ansible_command_timeout: 60
+    
+  tasks:
+    - name: Configure hostname
+      arubanetworks.aoscx.aoscx_config:
+        lines:
+          - "hostname {{ inventory_hostname }}"
+
+    - name: Configure management interface
+      arubanetworks.aoscx.aoscx_config:
+        lines:
+          - "interface mgmt"
+          - "  no shutdown"
+          - "  ip static {{ ansible_host }}/24"
+
+    - name: Configure VLANs
+      arubanetworks.aoscx.aoscx_config:
+        lines:
+          - "vlan {{ item.id }}"
+          - "  name {{ item.name }}"
+      loop: "{{ vlans }}"
+
+    - name: Configure uplink LAG to cores
+      arubanetworks.aoscx.aoscx_config:
+        lines:
+          - "interface lag 1"
+          - "  no shutdown"
+          - "  description Uplink-to-Cores"
+          - "  no routing"
+          - "  vlan trunk native {{ native_vlan }}"
+          - "  vlan trunk allowed {{ vlans | map(attribute='id') | join(',') }}"
+          - "  lacp mode active"
+
+    - name: Configure uplink member ports
+      arubanetworks.aoscx.aoscx_config:
+        lines:
+          - "interface {{ item }}"
+          - "  no shutdown"
+          - "  lag 1"
+      loop: "{{ uplink_ports.split(',') }}"
+
+    - name: Configure access ports (1-24)
+      arubanetworks.aoscx.aoscx_config:
+        lines:
+          - "interface 1/1/{{ item }}"
+          - "  no shutdown"
+          - "  description User-Port-{{ item }}"
+          - "  no routing"
+          - "  vlan access {{ vlans[1].id }}"
+          - "  spanning-tree bpdu-guard"
+          - "  spanning-tree port-fast"
+      loop: "{{ range(1, 25) | list }}"
+
+    - name: Configure guest access ports (25-36)
+      arubanetworks.aoscx.aoscx_config:
+        lines:
+          - "interface 1/1/{{ item }}"
+          - "  no shutdown"
+          - "  description Guest-Port-{{ item }}"
+          - "  no routing"
+          - "  vlan access {{ vlans[3].id }}"
+          - "  spanning-tree bpdu-guard"
+          - "  spanning-tree port-fast"
+      loop: "{{ range(25, 37) | list }}"
+
+    - name: Configure server ports (37-48)
+      arubanetworks.aoscx.aoscx_config:
+        lines:
+          - "interface 1/1/{{ item }}"
+          - "  no shutdown"
+          - "  description Server-Port-{{ item }}"
+          - "  no routing"
+          - "  vlan access {{ vlans[2].id }}"
+          - "  spanning-tree bpdu-guard"
+          - "  spanning-tree port-fast"
+      loop: "{{ range(37, 49) | list }}"
+
+    - name: Configure NTP with authentication (Hardening)
+      arubanetworks.aoscx.aoscx_config:
+        lines:
+          - "ntp server {{ item }} key 1"
+          - "ntp authenticate"
+          - "ntp authentication-key 1 md5 {{ vault_ntp_key }}"
+          - "ntp trusted-key 1"
+      loop: "{{ ntp_servers }}"
+
+    - name: Configure syslog (Hardening)
+      arubanetworks.aoscx.aoscx_config:
+        lines:
+          - "logging {{ syslog_server }}"
+          - "logging facility local0"
+          - "logging severity info"
+
+    - name: Configure RADIUS authentication (Hardening)
+      arubanetworks.aoscx.aoscx_config:
+        lines:
+          - "radius-server host {{ radius_server }}"
+          - "radius-server key {{ radius_key }}"
+          - "aaa authentication login default group radius local"
+          - "aaa authentication enable default group radius local"
+      when: enable_radius_auth
+
+    - name: Configure TACACS+ authentication (Hardening)
+      arubanetworks.aoscx.aoscx_config:
+        lines:
+          - "tacacs-server host {{ tacacs_server }}"
+          - "tacacs-server key {{ tacacs_key }}"
+          - "aaa authentication login default group tacacs+ local"
+          - "aaa authentication enable default group tacacs+ local"
+      when: enable_tacacs
+
+    - name: Configure SNMP (Hardening)
+      arubanetworks.aoscx.aoscx_config:
+        lines:
+          - "snmp-server community {{ snmp_community }} ro"
+          - "no snmp-server community public"
+          - "no snmp-server community private"
+          - "snmp-server contact network-team@company.com"
+          - "snmp-server location {{ inventory_hostname }}"
+
+    - name: Configure login banner (Hardening)
+      arubanetworks.aoscx.aoscx_config:
+        lines:
+          - "banner motd {{ banner_motd }}"
+
+    - name: Disable unused services (Hardening)
+      arubanetworks.aoscx.aoscx_config:
+        lines:
+          - "no ip bootp server"
+          - "no tftp server"
+          - "no telnet server"
+          - "no finger server"
+          - "no ip http server"
+          - "ip ssh filetransfer"
+
+    - name: Configure SSH hardening
+      arubanetworks.aoscx.aoscx_config:
+        lines:
+          - "ssh server vrf mgmt"
+          - "ssh server max-auth-tries 3"
+          - "ssh server timeout 300"
+          - "ssh server cipher aes128-ctr,aes192-ctr,aes256-ctr"
+          - "ssh server kex diffie-hellman-group14-sha256"
+          - "ssh server mac hmac-sha2-256,hmac-sha2-512"
+
+    - name: Configure password policies (Hardening)
+      arubanetworks.aoscx.aoscx_config:
+        lines:
+          - "password minimum-length 8"
+          - "password complexity enable"
+          - "password aging 90"
+          - "password history 5"
+
+    - name: Configure spanning tree
+      arubanetworks.aoscx.aoscx_config:
+        lines:
+          - "spanning-tree mode mstp"
+          - "spanning-tree config-name campus"
+          - "spanning-tree priority 32768"
+
+    - name: Configure storm control (Hardening)
+      arubanetworks.aoscx.aoscx_config:
+        lines:
+          - "interface 1/1/{{ item }}"
+          - "  storm-control broadcast 10"
+          - "  storm-control multicast 10"
+          - "  storm-control unknown-unicast 10"
+      loop: "{{ range(1, 49) | list }}"
+
+    - name: Save configuration
+      arubanetworks.aoscx.aoscx_config:
+        save_when: always

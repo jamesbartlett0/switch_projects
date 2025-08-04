@@ -1,0 +1,19 @@
+[vsx_cores]
+core-01 ansible_host=192.168.1.10 vsx_role=primary vsx_keepalive_peer=192.168.1.11 vsx_isl_ports="1/1/49,1/1/50"
+core-02 ansible_host=192.168.1.11 vsx_role=secondary vsx_keepalive_peer=192.168.1.10 vsx_isl_ports="1/1/49,1/1/50"
+
+[edge_switches]
+edge-01 ansible_host=192.168.1.20 uplink_ports="1/1/49,1/1/50" uplink_targets="core-01,core-02"
+edge-02 ansible_host=192.168.1.21 uplink_ports="1/1/49,1/1/50" uplink_targets="core-01,core-02"
+edge-03 ansible_host=192.168.1.22 uplink_ports="1/1/49,1/1/50" uplink_targets="core-01,core-02"
+
+[campus:children]
+vsx_cores
+edge_switches
+
+[campus:vars]
+ansible_user=admin
+ansible_password={{ vault_aruba_password }}
+radius_key={{ vault_radius_key }}
+tacacs_key={{ vault_tacacs_key }}
+snmp_community={{ vault_snmp_community }}

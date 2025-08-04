@@ -1,0 +1,16 @@
+---
+name:  Switch Configuration Automation Playbook - Aruba CX
+hosts: arubaCX
+gather_facts: no
+tasks:
+  - name: Debug - Ansible working
+    debug:
+      msg: "Ansible is working with Aruba CX Group"
+
+name:  Switch Configuration Automation Playbook - Cisco IOS
+hosts: ciscoIOS
+gather_facts: no
+tasks:
+  - name: Debug - Ansible working
+    debug:
+      msg: "Ansible is working with Cisco IOS Group"

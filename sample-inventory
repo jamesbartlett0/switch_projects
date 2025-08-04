@@ -1,0 +1,29 @@
+[arubaCX]
+aruba-switch-01 ansible_host=192.168.1.10
+aruba-switch-02 ansible_host=192.168.1.11
+aruba-core-01 ansible_host=192.168.1.12
+
+[ciscoIOS]
+cisco-switch-01 ansible_host=192.168.1.20
+cisco-switch-02 ansible_host=192.168.1.21
+cisco-core-01 ansible_host=192.168.1.22
+
+[arubaCX:vars]
+ansible_network_os=arubaoss
+ansible_connection=network_cli
+ansible_user=admin
+ansible_password=your_aruba_password
+ansible_become=yes
+ansible_become_method=enable
+
+[ciscoIOS:vars]
+ansible_network_os=ios
+ansible_connection=network_cli
+ansible_user=admin
+ansible_password=your_cisco_password
+ansible_become=yes
+ansible_become_method=enable
+
+[switches:children]
+arubaCX
+ciscoIOS

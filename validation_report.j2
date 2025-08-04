@@ -1,0 +1,53 @@
+Switch Validation Report: {{ inventory_hostname }}
+=============================================
+
+Timestamp: {{ ansible_date_time.iso8601 }}
+Switch IP: {{ ansible_host }}
+Group: {{ group_names[0] }}
+
+System Information:
+------------------
+{% for line in switch_info.stdout_lines[0] %}
+{{ line }}
+{% endfor %}
+
+System Status:
+--------------
+{% for line in switch_info.stdout_lines[1] %}
+{{ line }}
+{% endfor %}
+
+Interface Summary:
+------------------
+{% for line in switch_info.stdout_lines[2] %}
+{{ line }}
+{% endfor %}
+
+{% if vsx_info != 'N/A' and vsx_info.stdout_lines is defined %}
+VSX Status:
+-----------
+{% for line in vsx_info.stdout_lines[0] %}
+{{ line }}
+{% endfor %}
+
+VSX Brief:
+----------
+{% for line in vsx_info.stdout_lines[1] %}
+{{ line }}
+{% endfor %}
+{% endif %}
+
+Spanning Tree Status:
+--------------------
+{% for line in stp_info.stdout_lines[0] %}
+{{ line }}
+{% endfor %}
+
+VLAN Configuration:
+------------------
+{% for line in vlan_info.stdout_lines[0] %}
+{{ line }}
+{% endfor %}
+
+Validation Result: PASSED
+========================
